@@ -1,0 +1,28 @@
+# Local harness & agent artifacts
+.atl/
+skills/
+
+# Binaries & build artifacts
+employee-onboarding-agent
+55-employee-onboarding
+/bin/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.out
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Editor & OS files
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
