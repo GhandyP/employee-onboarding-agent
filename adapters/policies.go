@@ -119,7 +119,12 @@ func (s *HandbookPolicyStore) RetrievePolicies(ctx context.Context, query Policy
 		case "current", "internal_guidance":
 			result.Matched = append(result.Matched, cloned)
 		case "outdated", "superseded":
+			if !query.IncludeOutdated {
+				continue
+			}
 			result.Outdated = append(result.Outdated, cloned)
+		default:
+			continue
 		}
 
 		if len(cloned.RedactedFindings) > 0 {
@@ -179,6 +184,7 @@ func splitMarkdownSections(raw string) []rawSection {
 
 func parsePolicySection(rawTitle string, lines []string) (PolicyDocument, error) {
 	var doc PolicyDocument
+	var rawRoles, rawLocations string
 
 	bodyStart := len(lines)
 	for i, line := range lines {
@@ -207,9 +213,9 @@ func parsePolicySection(rawTitle string, lines []string) (PolicyDocument, error)
 		case "supersededby":
 			doc.SupersededBy = val
 		case "roles":
-			doc.Roles = parseCSVList(val)
+			rawRoles = val
 		case "locations":
-			doc.Locations = parseCSVList(val)
+			rawLocations = val
 		case "owner":
 			doc.Owner = val
 		case "dueoffsetdays":
@@ -253,18 +259,31 @@ parseBody:
 	}
 
 	var allFindings []SensitiveFinding
+	sanitizeMetadata := func(value string) string {
+		clean, findings := SanitizeText(value)
+		allFindings = append(allFindings, findings...)
+		return clean
+	}
+
+	doc.ID = sanitizeMetadata(doc.ID)
+	doc.Version = sanitizeMetadata(doc.Version)
+	doc.SupersededBy = sanitizeMetadata(doc.SupersededBy)
+	doc.URL = sanitizeMetadata(doc.URL)
+	doc.Owner = sanitizeMetadata(doc.Owner)
+
+	var roleFindings, locationFindings []SensitiveFinding
+	doc.Roles, roleFindings = sanitizeCSVList(rawRoles)
+	allFindings = append(allFindings, roleFindings...)
+	doc.Locations, locationFindings = sanitizeCSVList(rawLocations)
+	allFindings = append(allFindings, locationFindings...)
 
 	cleanTitle, titleFindings := SanitizeText(rawTitle)
 	allFindings = append(allFindings, titleFindings...)
-
-	cleanOwner, ownerFindings := SanitizeText(doc.Owner)
-	allFindings = append(allFindings, ownerFindings...)
 
 	cleanContent, contentFindings := SanitizeText(rawBody)
 	allFindings = append(allFindings, contentFindings...)
 
 	doc.Title = cleanTitle
-	doc.Owner = cleanOwner
 	doc.Content = cleanContent
 	doc.Summary = extractSummary(cleanContent)
 	doc.RedactedFindings = allFindings
@@ -285,6 +304,27 @@ func parseCSVList(raw string) []string {
 		}
 	}
 	return out
+}
+
+func sanitizeCSVList(raw string) ([]string, []SensitiveFinding) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	var findings []SensitiveFinding
+	for _, p := range parts {
+		clean, partFindings := SanitizeText(p)
+		findings = append(findings, partFindings...)
+		if len(partFindings) > 0 {
+			if trimmed := strings.TrimSpace(clean); trimmed != "" {
+				out = append(out, trimmed)
+			}
+			continue
+		}
+		out = append(out, parseCSVList(p)...)
+	}
+	return out, findings
 }
 
 func normalizeToken(raw string) string {

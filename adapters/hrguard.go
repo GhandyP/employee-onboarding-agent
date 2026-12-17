@@ -40,7 +40,7 @@ var hrRedactionRules = []hrRedactionRule{
 	},
 	{
 		category: "MEDICAL",
-		pattern:  regexp.MustCompile(`(?i)\b(?:medical\s+(?:accommodations?|records?|history|conditions?|leave|info(?:rmation)?|details?)|health\s+conditions?|protected\s+health\s+information|hipaa|disabilit(?:y|ies)|diagnos(?:is|es|ed)|prescriptions?)\b`),
+		pattern:  regexp.MustCompile(`(?i)\b(?:medical\s+(?:(?:diagnos(?:is|es)|treatments?|accommodations?)[/\s]+)*(?:disclosures?|accommodations?|records?|history|conditions?|leave|info(?:rmation)?|details?)|medical\s+(?:diagnos(?:is|es)|treatments?)|health\s+(?:conditions?|disclosures?)|protected\s+health\s+information|hipaa|disabilit(?:y|ies)|diagnos(?:is|es|ed)|prescriptions?)\b`),
 	},
 	{
 		category: "BANKING",

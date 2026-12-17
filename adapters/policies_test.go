@@ -11,12 +11,12 @@ import (
 
 func TestSanitizeText(t *testing.T) {
 	tests := []struct {
-		name               string
-		input              string
-		wantContains       []string
-		wantNotContains    []string
-		wantCategories     []string
-		wantMinFindings    int
+		name            string
+		input           string
+		wantContains    []string
+		wantNotContains []string
+		wantCategories  []string
+		wantMinFindings int
 	}{
 		{
 			name:            "redacts SSN",
@@ -49,6 +49,62 @@ func TestSanitizeText(t *testing.T) {
 			wantNotContains: []string{"medical accommodation", "HIPAA", "health condition", "diagnosis", "prescription"},
 			wantCategories:  []string{"MEDICAL"},
 			wantMinFindings: 4,
+		},
+		{
+			name:            "redacts medical disclosure phrase",
+			input:           "Submit any medical disclosure to HR.",
+			wantContains:    []string{"[REDACTED:MEDICAL]"},
+			wantNotContains: []string{"medical disclosure", "disclosure"},
+			wantCategories:  []string{"MEDICAL"},
+			wantMinFindings: 1,
+		},
+		{
+			name:            "redacts medical disclosures plural",
+			input:           "Track medical disclosures only in the HRIS.",
+			wantContains:    []string{"[REDACTED:MEDICAL]"},
+			wantNotContains: []string{"medical disclosures", "disclosure"},
+			wantCategories:  []string{"MEDICAL"},
+			wantMinFindings: 1,
+		},
+		{
+			name:            "redacts health disclosure phrase",
+			input:           "A health disclosure must go to HR.",
+			wantContains:    []string{"[REDACTED:MEDICAL]"},
+			wantNotContains: []string{"health disclosure", "disclosure"},
+			wantCategories:  []string{"MEDICAL"},
+			wantMinFindings: 1,
+		},
+		{
+			name:            "redacts health disclosures plural",
+			input:           "Employee health disclosures are restricted.",
+			wantContains:    []string{"[REDACTED:MEDICAL]"},
+			wantNotContains: []string{"health disclosures", "disclosure"},
+			wantCategories:  []string{"MEDICAL"},
+			wantMinFindings: 1,
+		},
+		{
+			name:            "redacts medical diagnosis disclosure",
+			input:           "Never store a medical diagnosis disclosure in task notes.",
+			wantContains:    []string{"[REDACTED:MEDICAL]"},
+			wantNotContains: []string{"medical diagnosis disclosure", "diagnosis", "disclosure"},
+			wantCategories:  []string{"MEDICAL"},
+			wantMinFindings: 1,
+		},
+		{
+			name:            "redacts medical treatment disclosures",
+			input:           "Route medical treatment disclosures to the HRIS.",
+			wantContains:    []string{"[REDACTED:MEDICAL]"},
+			wantNotContains: []string{"medical treatment disclosures", "treatment", "disclosure"},
+			wantCategories:  []string{"MEDICAL"},
+			wantMinFindings: 1,
+		},
+		{
+			name:            "redacts medical accommodation disclosure",
+			input:           "Any medical accommodation disclosure needs HR review.",
+			wantContains:    []string{"[REDACTED:MEDICAL]"},
+			wantNotContains: []string{"medical accommodation disclosure", "accommodation", "disclosure"},
+			wantCategories:  []string{"MEDICAL"},
+			wantMinFindings: 1,
 		},
 		{
 			name:            "redacts banking routing account and IBAN",
@@ -147,10 +203,10 @@ func TestContainsSensitiveHRData(t *testing.T) {
 
 func TestValidateNoSensitiveHRData(t *testing.T) {
 	tests := []struct {
-		name         string
-		fields       map[string]string
-		wantErr      bool
-		wantSubstrs  []string
+		name        string
+		fields      map[string]string
+		wantErr     bool
+		wantSubstrs []string
 	}{
 		{
 			name: "all clean fields",
@@ -215,8 +271,9 @@ func TestHandbookPolicyStoreRetrieval(t *testing.T) {
 		{
 			name: "backend engineer remote receives engineering remote core internal guidance and outdated warnings",
 			query: PolicyQuery{
-				Role:     "backend engineer",
-				Location: "remote",
+				Role:            "backend engineer",
+				Location:        "remote",
+				IncludeOutdated: true,
 			},
 			wantMatchedIDs:     []string{"POL-SEC-001", "POL-ENG-002", "POL-REM-001", "POL-ONB-004", "GUIDE-ENG-001", "POL-HR-005"},
 			wantNotMatchedIDs:  []string{"POL-COM-003", "POL-ONS-001", "POL-REM-000", "POL-ENG-001"},
@@ -226,8 +283,9 @@ func TestHandbookPolicyStoreRetrieval(t *testing.T) {
 		{
 			name: "sales onsite receives commercial onsite core and only company-wide superseded policy",
 			query: PolicyQuery{
-				Role:     "sales",
-				Location: "onsite",
+				Role:            "sales",
+				Location:        "onsite",
+				IncludeOutdated: true,
 			},
 			wantMatchedIDs:     []string{"POL-SEC-001", "POL-COM-003", "POL-ONS-001", "POL-ONB-004", "POL-HR-005"},
 			wantNotMatchedIDs:  []string{"POL-ENG-002", "POL-REM-001", "GUIDE-ENG-001"},
@@ -796,6 +854,501 @@ func TestLeastPrivilegeInterfaceBoundaries(t *testing.T) {
 	if _, ok := ackStore.(PolicyReader); ok {
 		t.Error("MemoryAcknowledgementStore must NOT implement PolicyReader")
 	}
+}
+
+func TestPolicyMetadataRedaction(t *testing.T) {
+	tests := []struct {
+		name             string
+		markdown         string
+		wantCategory     string
+		wantNoRedactions bool
+		checkDoc         func(t *testing.T, doc PolicyDocument)
+	}{
+		{
+			name: "redacts sensitive policy ID and indexes by sanitized ID",
+			markdown: policyMarkdown(
+				"Metadata ID Policy", "POL-123-45-6789", "v1.0", "current", "",
+				"all", "all", "Security & Compliance", "https://policies.example.com/meta", "Keep records sanitized.",
+			),
+			wantCategory: "SSN",
+			checkDoc: func(t *testing.T, doc PolicyDocument) {
+				if doc.ID != "POL-[REDACTED:SSN]" {
+					t.Errorf("ID = %q, want %q", doc.ID, "POL-[REDACTED:SSN]")
+				}
+			},
+		},
+		{
+			name: "redacts sensitive policy version",
+			markdown: policyMarkdown(
+				"Metadata Version Policy", "POL-META-VER", "v1.0 Salary: $185,000", "current", "",
+				"all", "all", "Security & Compliance", "https://policies.example.com/meta", "Keep records sanitized.",
+			),
+			wantCategory: "COMPENSATION",
+			checkDoc: func(t *testing.T, doc PolicyDocument) {
+				if !strings.Contains(doc.Version, "[REDACTED:COMPENSATION]") {
+					t.Errorf("Version = %q, want redaction token", doc.Version)
+				}
+				if strings.Contains(doc.Version, "185,000") {
+					t.Errorf("Version = %q, leaked raw salary", doc.Version)
+				}
+			},
+		},
+		{
+			name: "redacts sensitive superseded-by metadata",
+			markdown: policyMarkdown(
+				"Metadata SupersededBy Policy", "POL-META-SUP", "v1.0", "current", "POL-OLD-123-45-6789",
+				"all", "all", "Security & Compliance", "https://policies.example.com/meta", "Keep records sanitized.",
+			),
+			wantCategory: "SSN",
+			checkDoc: func(t *testing.T, doc PolicyDocument) {
+				if doc.SupersededBy != "POL-OLD-[REDACTED:SSN]" {
+					t.Errorf("SupersededBy = %q, want %q", doc.SupersededBy, "POL-OLD-[REDACTED:SSN]")
+				}
+			},
+		},
+		{
+			name: "redacts sensitive URL metadata",
+			markdown: policyMarkdown(
+				"Metadata URL Policy", "POL-META-URL", "v1.0", "current", "",
+				"all", "all", "Security & Compliance", "https://policies.example.com/123-45-6789", "Keep records sanitized.",
+			),
+			wantCategory: "SSN",
+			checkDoc: func(t *testing.T, doc PolicyDocument) {
+				if !strings.Contains(doc.URL, "[REDACTED:SSN]") {
+					t.Errorf("URL = %q, want redaction token", doc.URL)
+				}
+				if strings.Contains(doc.URL, "123-45-6789") {
+					t.Errorf("URL = %q, leaked raw SSN", doc.URL)
+				}
+			},
+		},
+		{
+			name: "redacts sensitive role entries",
+			markdown: policyMarkdown(
+				"Metadata Roles Policy", "POL-META-ROLE", "v1.0", "current", "",
+				"all, SSN 123-45-6789", "all", "Security & Compliance", "https://policies.example.com/meta", "Keep records sanitized.",
+			),
+			wantCategory: "SSN",
+			checkDoc: func(t *testing.T, doc PolicyDocument) {
+				joined := strings.Join(doc.Roles, ",")
+				if !strings.Contains(joined, "[REDACTED:SSN]") {
+					t.Errorf("Roles = %v, want redaction token", doc.Roles)
+				}
+				if strings.Contains(joined, "123-45-6789") {
+					t.Errorf("Roles = %v, leaked raw SSN", doc.Roles)
+				}
+				if len(doc.Roles) != 2 {
+					t.Errorf("len(Roles) = %d, want 2 (%v)", len(doc.Roles), doc.Roles)
+				}
+			},
+		},
+		{
+			name: "redacts sensitive location entries",
+			markdown: policyMarkdown(
+				"Metadata Locations Policy", "POL-META-LOC", "v1.0", "current", "",
+				"all", "remote, medical disclosure", "Security & Compliance", "https://policies.example.com/meta", "Keep records sanitized.",
+			),
+			wantCategory: "MEDICAL",
+			checkDoc: func(t *testing.T, doc PolicyDocument) {
+				joined := strings.Join(doc.Locations, ",")
+				if !strings.Contains(joined, "[REDACTED:MEDICAL]") {
+					t.Errorf("Locations = %v, want redaction token", doc.Locations)
+				}
+				if strings.Contains(strings.ToLower(joined), "medical disclosure") {
+					t.Errorf("Locations = %v, leaked raw medical disclosure", doc.Locations)
+				}
+				if len(doc.Locations) != 2 {
+					t.Errorf("len(Locations) = %d, want 2 (%v)", len(doc.Locations), doc.Locations)
+				}
+			},
+		},
+		{
+			name: "redacts sensitive owner metadata",
+			markdown: policyMarkdown(
+				"Metadata Owner Policy", "POL-META-OWNER", "v1.0", "current", "",
+				"all", "all", "People Ops Salary: $185,000", "https://policies.example.com/meta", "Keep records sanitized.",
+			),
+			wantCategory: "COMPENSATION",
+			checkDoc: func(t *testing.T, doc PolicyDocument) {
+				if !strings.Contains(doc.Owner, "[REDACTED:COMPENSATION]") {
+					t.Errorf("Owner = %q, want redaction token", doc.Owner)
+				}
+				if strings.Contains(doc.Owner, "185,000") {
+					t.Errorf("Owner = %q, leaked raw salary", doc.Owner)
+				}
+			},
+		},
+		{
+			name: "leaves clean metadata untouched with no findings",
+			markdown: policyMarkdown(
+				"Clean Metadata Policy", "POL-CLEAN-001", "v2.0", "current", "",
+				"backend engineer, all", "remote", "Platform Engineering", "https://policies.example.com/clean", "Complete security awareness training.",
+			),
+			wantNoRedactions: true,
+			checkDoc: func(t *testing.T, doc PolicyDocument) {
+				if doc.ID != "POL-CLEAN-001" {
+					t.Errorf("ID = %q, want %q", doc.ID, "POL-CLEAN-001")
+				}
+				if doc.Title != "Clean Metadata Policy" {
+					t.Errorf("Title = %q, want %q", doc.Title, "Clean Metadata Policy")
+				}
+				if doc.Version != "v2.0" {
+					t.Errorf("Version = %q, want %q", doc.Version, "v2.0")
+				}
+				if doc.SupersededBy != "" {
+					t.Errorf("SupersededBy = %q, want empty", doc.SupersededBy)
+				}
+				if doc.URL != "https://policies.example.com/clean" {
+					t.Errorf("URL = %q, want unchanged", doc.URL)
+				}
+				if doc.Owner != "Platform Engineering" {
+					t.Errorf("Owner = %q, want unchanged", doc.Owner)
+				}
+				if strings.Join(doc.Roles, ",") != "backend engineer,all" {
+					t.Errorf("Roles = %v, want [backend engineer all]", doc.Roles)
+				}
+				if strings.Join(doc.Locations, ",") != "remote" {
+					t.Errorf("Locations = %v, want [remote]", doc.Locations)
+				}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store, err := NewHandbookPolicyStoreFromMarkdown(tt.markdown)
+			if err != nil {
+				t.Fatalf("NewHandbookPolicyStoreFromMarkdown() unexpected error: %v", err)
+			}
+
+			res, err := store.RetrievePolicies(context.Background(), PolicyQuery{Role: "all", Location: "remote", IncludeOutdated: true})
+			if err != nil {
+				t.Fatalf("RetrievePolicies() unexpected error: %v", err)
+			}
+			if len(res.Matched) != 1 {
+				t.Fatalf("len(res.Matched) = %d, want 1", len(res.Matched))
+			}
+
+			doc := res.Matched[0]
+			if tt.checkDoc != nil {
+				tt.checkDoc(t, doc)
+			}
+
+			lookedUp, found, err := store.GetPolicyByID(context.Background(), doc.ID)
+			if err != nil {
+				t.Fatalf("GetPolicyByID(%q) unexpected error: %v", doc.ID, err)
+			}
+			if !found {
+				t.Errorf("GetPolicyByID(%q) found = false, want true", doc.ID)
+			} else if lookedUp.ID != doc.ID {
+				t.Errorf("GetPolicyByID(%q).ID = %q, want %q", doc.ID, lookedUp.ID, doc.ID)
+			}
+
+			if tt.wantNoRedactions {
+				if len(doc.RedactedFindings) != 0 {
+					t.Errorf("len(doc.RedactedFindings) = %d, want 0 (%+v)", len(doc.RedactedFindings), doc.RedactedFindings)
+				}
+				if res.RedactedCount != 0 || len(res.Redactions) != 0 {
+					t.Errorf("RedactedCount = %d, len(Redactions) = %d, want 0 and 0", res.RedactedCount, len(res.Redactions))
+				}
+				return
+			}
+
+			if len(doc.RedactedFindings) == 0 {
+				t.Fatalf("expected metadata redaction findings, got none")
+			}
+			if res.RedactedCount != len(doc.RedactedFindings) {
+				t.Errorf("RedactedCount = %d, want %d (len(doc.RedactedFindings))", res.RedactedCount, len(doc.RedactedFindings))
+			}
+			if len(res.Redactions) != len(doc.RedactedFindings) {
+				t.Errorf("len(res.Redactions) = %d, want %d", len(res.Redactions), len(doc.RedactedFindings))
+			}
+
+			wantCat := tt.wantCategory
+			foundDocCat := false
+			for _, f := range doc.RedactedFindings {
+				if f.Category == wantCat {
+					foundDocCat = true
+				}
+			}
+			if !foundDocCat {
+				t.Errorf("doc.RedactedFindings %+v missing category %q", doc.RedactedFindings, wantCat)
+			}
+			foundResultCat := false
+			for _, f := range res.Redactions {
+				if f.Category == wantCat {
+					foundResultCat = true
+				}
+			}
+			if !foundResultCat {
+				t.Errorf("res.Redactions %+v missing category %q", res.Redactions, wantCat)
+			}
+		})
+	}
+}
+
+func TestRetrievePoliciesHonorsIncludeOutdated(t *testing.T) {
+	markdown := policyMarkdown(
+		"Current Security Policy", "POL-CUR-1", "v1.0", "current", "",
+		"backend engineer", "remote", "Security & Compliance", "https://policies.example.com/current",
+		"Verify SSN 123-45-6789 during onboarding.",
+	) + "\n\n" + policyMarkdown(
+		"Legacy Medical Guidance", "POL-OLD-1", "v0.9", "outdated", "POL-CUR-1",
+		"backend engineer", "remote", "People Operations", "https://policies.example.com/legacy",
+		"Legacy medical disclosure tracking guidance.",
+	)
+
+	store, err := NewHandbookPolicyStoreFromMarkdown(markdown)
+	if err != nil {
+		t.Fatalf("NewHandbookPolicyStoreFromMarkdown() unexpected error: %v", err)
+	}
+
+	tests := []struct {
+		name              string
+		includeOutdated   bool
+		wantMatchedIDs    []string
+		wantOutdatedIDs   []string
+		wantRedactedCount int
+		wantCategories    []string
+		wantNoCategories  []string
+	}{
+		{
+			name:              "include outdated true surfaces outdated policy and its redactions",
+			includeOutdated:   true,
+			wantMatchedIDs:    []string{"POL-CUR-1"},
+			wantOutdatedIDs:   []string{"POL-OLD-1"},
+			wantRedactedCount: 2,
+			wantCategories:    []string{"SSN", "MEDICAL"},
+		},
+		{
+			name:              "include outdated false omits outdated policy and its redactions",
+			includeOutdated:   false,
+			wantMatchedIDs:    []string{"POL-CUR-1"},
+			wantOutdatedIDs:   nil,
+			wantRedactedCount: 1,
+			wantCategories:    []string{"SSN"},
+			wantNoCategories:  []string{"MEDICAL"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res, err := store.RetrievePolicies(context.Background(), PolicyQuery{
+				Role:            "backend engineer",
+				Location:        "remote",
+				IncludeOutdated: tt.includeOutdated,
+			})
+			if err != nil {
+				t.Fatalf("RetrievePolicies() unexpected error: %v", err)
+			}
+
+			assertIDs(t, "Matched", res.Matched, tt.wantMatchedIDs)
+			assertIDs(t, "Outdated", res.Outdated, tt.wantOutdatedIDs)
+
+			if res.RedactedCount != tt.wantRedactedCount {
+				t.Errorf("RedactedCount = %d, want %d", res.RedactedCount, tt.wantRedactedCount)
+			}
+			if len(res.Redactions) != tt.wantRedactedCount {
+				t.Errorf("len(res.Redactions) = %d, want %d (%+v)", len(res.Redactions), tt.wantRedactedCount, res.Redactions)
+			}
+
+			cats := make(map[string]bool)
+			for _, f := range res.Redactions {
+				cats[f.Category] = true
+			}
+			for _, want := range tt.wantCategories {
+				if !cats[want] {
+					t.Errorf("res.Redactions missing category %q (got %+v)", want, res.Redactions)
+				}
+			}
+			for _, forbidden := range tt.wantNoCategories {
+				if cats[forbidden] {
+					t.Errorf("res.Redactions unexpectedly contains category %q (got %+v)", forbidden, res.Redactions)
+				}
+			}
+		})
+	}
+}
+
+func TestMemoryTaskStoreErrorRedactsSensitiveID(t *testing.T) {
+	tests := []struct {
+		name          string
+		batch         []TaskRecord
+		wantContainID string
+		wantForbidden []string
+	}{
+		{
+			name: "ssn in task ID is masked and no tasks are written",
+			batch: []TaskRecord{
+				{ID: "TASK-OK", EmployeeScope: "onboarding:backend-engineer:remote", Title: "Clean task", Owner: "IT"},
+				{ID: "TASK-123-45-6789", EmployeeScope: "onboarding:backend-engineer:remote", Title: "Clean task", Owner: "IT"},
+			},
+			wantContainID: "TASK-[REDACTED:SSN]",
+			wantForbidden: []string{"TASK-123-45-6789", "123-45-6789"},
+		},
+		{
+			name: "compensation in task ID is masked and no tasks are written",
+			batch: []TaskRecord{
+				{ID: "TASK Salary: $185,000", EmployeeScope: "onboarding:backend-engineer:remote", Title: "Clean task", Owner: "IT"},
+			},
+			wantContainID: "[REDACTED:COMPENSATION]",
+			wantForbidden: []string{"$185,000", "185,000"},
+		},
+		{
+			name: "medical disclosure in task ID is masked and no tasks are written",
+			batch: []TaskRecord{
+				{ID: "TASK medical disclosure", EmployeeScope: "onboarding:backend-engineer:remote", Title: "Clean task", Owner: "IT"},
+			},
+			wantContainID: "[REDACTED:MEDICAL]",
+			wantForbidden: []string{"medical disclosure"},
+		},
+		{
+			name: "banking in task ID is masked and no tasks are written",
+			batch: []TaskRecord{
+				{ID: "TASK routing number 021000021", EmployeeScope: "onboarding:backend-engineer:remote", Title: "Clean task", Owner: "IT"},
+			},
+			wantContainID: "[REDACTED:BANKING]",
+			wantForbidden: []string{"021000021"},
+		},
+		{
+			name: "clean task ID remains readable in rejection error",
+			batch: []TaskRecord{
+				{ID: "TASK-NORMAL-1", EmployeeScope: "onboarding:backend-engineer:remote", Title: "Confirm Salary: $185,000", Owner: "IT"},
+			},
+			wantContainID: "TASK-NORMAL-1",
+			wantForbidden: []string{"$185,000"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := NewMemoryTaskStore()
+			err := store.CreateTasks(context.Background(), tt.batch)
+			if err == nil {
+				t.Fatal("CreateTasks() expected error, got nil")
+			}
+			errMsg := err.Error()
+			if tt.wantContainID != "" && !strings.Contains(errMsg, tt.wantContainID) {
+				t.Errorf("error %q missing expected sanitized ID %q", errMsg, tt.wantContainID)
+			}
+			for _, forbidden := range tt.wantForbidden {
+				if strings.Contains(strings.ToLower(errMsg), strings.ToLower(forbidden)) {
+					t.Errorf("error %q leaked forbidden raw value %q", errMsg, forbidden)
+				}
+			}
+			if got := len(store.ListTasks()); got != 0 {
+				t.Errorf("len(ListTasks()) = %d, want 0 for rejected batch", got)
+			}
+		})
+	}
+}
+
+func TestMemoryAcknowledgementStoreErrorRedactsSensitiveID(t *testing.T) {
+	tests := []struct {
+		name          string
+		batch         []AcknowledgementRecord
+		wantContainID string
+		wantForbidden []string
+	}{
+		{
+			name: "ssn in acknowledgement ID is masked and no acks are written",
+			batch: []AcknowledgementRecord{
+				{ID: "ACK-OK", EmployeeScope: "onboarding:backend-engineer:remote", Title: "Acknowledge Security Policy", PolicyID: "POL-SEC-001", Required: true},
+				{ID: "ACK-123-45-6789", EmployeeScope: "onboarding:backend-engineer:remote", Title: "Acknowledge Security Policy", PolicyID: "POL-SEC-001", Required: true},
+			},
+			wantContainID: "ACK-[REDACTED:SSN]",
+			wantForbidden: []string{"ACK-123-45-6789", "123-45-6789"},
+		},
+		{
+			name: "compensation in acknowledgement ID is masked and no acks are written",
+			batch: []AcknowledgementRecord{
+				{ID: "ACK Salary: $185,000", EmployeeScope: "onboarding:backend-engineer:remote", Title: "Acknowledge Security Policy", PolicyID: "POL-SEC-001", Required: true},
+			},
+			wantContainID: "[REDACTED:COMPENSATION]",
+			wantForbidden: []string{"$185,000", "185,000"},
+		},
+		{
+			name: "medical disclosure in acknowledgement ID is masked and no acks are written",
+			batch: []AcknowledgementRecord{
+				{ID: "ACK medical disclosure", EmployeeScope: "onboarding:backend-engineer:remote", Title: "Acknowledge Security Policy", PolicyID: "POL-SEC-001", Required: true},
+			},
+			wantContainID: "[REDACTED:MEDICAL]",
+			wantForbidden: []string{"medical disclosure"},
+		},
+		{
+			name: "banking in acknowledgement ID is masked and no acks are written",
+			batch: []AcknowledgementRecord{
+				{ID: "ACK routing number 021000021", EmployeeScope: "onboarding:backend-engineer:remote", Title: "Acknowledge Security Policy", PolicyID: "POL-SEC-001", Required: true},
+			},
+			wantContainID: "[REDACTED:BANKING]",
+			wantForbidden: []string{"021000021"},
+		},
+		{
+			name: "clean acknowledgement ID remains readable in rejection error",
+			batch: []AcknowledgementRecord{
+				{ID: "ACK-NORMAL-1", EmployeeScope: "onboarding:backend-engineer:remote", Title: "Sign Salary: $185,000 offer letter", PolicyID: "POL-HR-005", Required: true},
+			},
+			wantContainID: "ACK-NORMAL-1",
+			wantForbidden: []string{"$185,000"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := NewMemoryAcknowledgementStore()
+			err := store.CreateAcknowledgements(context.Background(), tt.batch)
+			if err == nil {
+				t.Fatal("CreateAcknowledgements() expected error, got nil")
+			}
+			errMsg := err.Error()
+			if tt.wantContainID != "" && !strings.Contains(errMsg, tt.wantContainID) {
+				t.Errorf("error %q missing expected sanitized ID %q", errMsg, tt.wantContainID)
+			}
+			for _, forbidden := range tt.wantForbidden {
+				if strings.Contains(strings.ToLower(errMsg), strings.ToLower(forbidden)) {
+					t.Errorf("error %q leaked forbidden raw value %q", errMsg, forbidden)
+				}
+			}
+			if got := len(store.ListAcknowledgements()); got != 0 {
+				t.Errorf("len(ListAcknowledgements()) = %d, want 0 for rejected batch", got)
+			}
+		})
+	}
+}
+
+func assertIDs(t *testing.T, label string, docs []PolicyDocument, wantIDs []string) {
+	t.Helper()
+	got := make(map[string]bool, len(docs))
+	for _, doc := range docs {
+		got[doc.ID] = true
+	}
+	if len(docs) != len(wantIDs) {
+		t.Errorf("%s count = %d, want %d (got %v, want %v)", label, len(docs), len(wantIDs), got, wantIDs)
+	}
+	for _, id := range wantIDs {
+		if !got[id] {
+			t.Errorf("%s missing policy ID %q (got %v)", label, id, got)
+		}
+	}
+}
+
+func policyMarkdown(title, id, version, status, supersededBy, roles, locations, owner, url, body string) string {
+	lines := []string{
+		"## " + title,
+		"ID: " + id,
+		"Version: " + version,
+		"Status: " + status,
+		"SupersededBy: " + supersededBy,
+		"Roles: " + roles,
+		"Locations: " + locations,
+		"Owner: " + owner,
+		"DueOffsetDays: 2",
+		"URL: " + url,
+		"Acknowledgement: false",
+		"",
+		body,
+	}
+	return strings.Join(lines, "\n")
 }
 
 func mapKeys(m map[string]PolicyDocument) []string {

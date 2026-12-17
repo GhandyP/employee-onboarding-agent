@@ -147,7 +147,8 @@ func (s *MemoryTaskStore) CreateTasks(ctx context.Context, tasks []TaskRecord) e
 			"policy_url":     task.PolicyURL,
 			"source_type":    task.SourceType,
 		}); err != nil {
-			return fmt.Errorf("task batch rejected at index %d (id=%q): %w", i, task.ID, err)
+			sanitizedID, _ := SanitizeText(task.ID)
+			return fmt.Errorf("task batch rejected at index %d (id=%q): %w", i, sanitizedID, err)
 		}
 	}
 
@@ -195,7 +196,8 @@ func (s *MemoryAcknowledgementStore) CreateAcknowledgements(ctx context.Context,
 			"owner":          ack.Owner,
 			"due_date":       ack.DueDate,
 		}); err != nil {
-			return fmt.Errorf("acknowledgement batch rejected at index %d (id=%q): %w", i, ack.ID, err)
+			sanitizedID, _ := SanitizeText(ack.ID)
+			return fmt.Errorf("acknowledgement batch rejected at index %d (id=%q): %w", i, sanitizedID, err)
 		}
 	}
 
